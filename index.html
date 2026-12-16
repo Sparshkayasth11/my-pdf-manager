@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vaultly — PDF Workspace</title>
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+</head>
+<body>
+  <section id="authView" class="auth-wrap">
+    <div class="auth-card">
+      <div class="brand auth-brand">
+        <span class="brand-dot"></span>
+        <span>Vaultly</span>
+      </div>
+      <h1 id="authTitle">Sign In</h1>
+      <p id="authSubtitle" class="auth-sub">Access your personal PDF tabs and certificates.</p>
+
+      <form id="authForm" class="auth-form">
+        <label class="field-label" for="authEmail">Email Address</label>
+        <input id="authEmail" type="email" placeholder="you@example.com" required />
+
+        <label class="field-label" for="authPassword">Password</label>
+        <input id="authPassword" type="password" placeholder="Enter password (min 4 chars)" minlength="4" required />
+
+        <button id="authSubmitBtn" type="submit" class="btn-primary full-btn">Sign In</button>
+      </form>
+
+      <div class="auth-switch">
+        <span id="authSwitchText">New to Vaultly?</span>
+        <button id="toggleAuthModeBtn" type="button" class="link-btn">Create Account</button>
+      </div>
+      <div id="authMsg" class="msg"></div>
+      <p class="auth-note">Note: Accounts and PDFs are stored locally in this browser.</p>
+    </div>
+  </section>
+
+  <div id="appView" style="display:none;">
+    <header class="navbar">
+      <div class="nav-inner">
+        <div class="brand">
+          <span class="brand-dot"></span>
+          <span>Vaultly</span>
+        </div>
+        <div class="nav-search">
+          <input id="searchInput" type="text" placeholder="Search documents or tabs..." />
+        </div>
+        <div class="nav-actions">
+          <span id="userBadge" class="user-badge"></span>
+          <button id="clearBtn" type="button" class="btn-danger btn-sm">Clear My Vault</button>
+          <button id="logoutBtn" type="button" class="btn-outline btn-sm">Logout</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="page">
+      <section class="hero">
+        <div>
+          <h1>PDF Tab Vault</h1>
+          <p>Upload PDFs to create smart topic tabs automatically. All certificates group neatly under Certificates.</p>
+        </div>
+        <div class="metrics">
+          <div class="metric">
+            <span id="statTotal" class="metric-num">0</span>
+            <span class="metric-label">Total PDFs</span>
+          </div>
+          <div class="metric">
+            <span id="statCerts" class="metric-num">0</span>
+            <span class="metric-label">Certificates</span>
+          </div>
+          <div class="metric">
+            <span id="statTabs" class="metric-num">0</span>
+            <span class="metric-label">Tabs</span>
+          </div>
+        </div>
+      </section>
+
+      <section id="dropZone" class="upload-card">
+        <form id="uploadForm" class="upload-row">
+          <input id="pdfInput" type="file" accept="application/pdf" multiple required />
+          <button id="uploadBtn" type="submit" class="btn-primary">Upload PDFs</button>
+        </form>
+        <div class="upload-note">Select one or multiple PDFs, or drag and drop PDF files here.</div>
+        <div id="msg" class="msg"></div>
+      </section>
+
+      <nav id="tabsBar" class="tabs-bar" aria-label="Workspace Tabs"></nav>
+
+      <section class="workspace-card">
+        <div class="workspace-head">
+          <div class="workspace-title-group">
+            <h2 id="tabTitle">All Files</h2>
+            <button id="renameTabBtn" type="button" class="btn-outline btn-sm" style="display:none;">Rename Tab</button>
+          </div>
+          <span id="resultCount" class="result-count">0 files</span>
+        </div>
+        <div id="docList" class="doc-grid"></div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>Vaultly PDF Workspace • Saved per account in your browser</span>
+    </footer>
+  </div>
+
+  <div id="previewModal" class="modal" aria-hidden="true">
+    <div class="modal-box">
+      <div class="modal-head">
+        <strong id="previewTitle">Document Preview</strong>
+        <div class="modal-actions">
+          <button id="modalOpenTabBtn" type="button" class="btn-outline btn-sm">Open in New Tab</button>
+          <button id="closeModalBtn" type="button" class="btn-danger btn-sm">Close</button>
+        </div>
+      </div>
+      <iframe id="previewFrame" title="PDF Preview"></iframe>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
