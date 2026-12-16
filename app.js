@@ -24,6 +24,7 @@ const ALL_TAB = "All Files";
 let isSignupMode = false;
 let currentUser = null;
 let tabs = [];
+let cloudMetaDocs = [];
 let activeTab = ALL_TAB;
 let query = "";
 let db;
@@ -37,12 +38,17 @@ function localTabsKey(uid) {
   return `vaultly_cloud_tabs_${uid}`;
 }
 
+function localMetaKey(uid) {
+  return `vaultly_cloud_meta_${uid}`;
+}
+
 function localActiveKey(uid) {
   return `vaultly_cloud_active_${uid}`;
 }
 
 async function loadCloudWorkspace(uid) {
   tabs = JSON.parse(localStorage.getItem(localTabsKey(uid)) || "[]");
+  cloudMetaDocs = JSON.parse(localStorage.getItem(localMetaKey(uid)) || "[]");
   activeTab = localStorage.getItem(localActiveKey(uid)) || ALL_TAB;
   query = "";
   const searchInput = document.getElementById("searchInput");
@@ -53,8 +59,11 @@ async function loadCloudWorkspace(uid) {
     if (snap.exists) {
       const data = snap.data() || {};
       if (Array.isArray(data.tabs)) tabs = data.tabs;
+      if (Array.isArray(data.docs)) cloudMetaDocs = data.docs;
       if (typeof data.activeTab === "string") activeTab = data.activeTab;
+
       localStorage.setItem(localTabsKey(uid), JSON.stringify(tabs));
+      localStorage.setItem(localMetaKey(uid), JSON.stringify(cloudMetaDocs));
       localStorage.setItem(localActiveKey(uid), activeTab);
     } else {
       await syncCloudWorkspace();
@@ -68,6 +77,7 @@ async function syncCloudWorkspace() {
   const uid = ownerKey();
   if (!uid) return;
   localStorage.setItem(localTabsKey(uid), JSON.stringify(tabs));
+  localStorage.setItem(localMetaKey(uid), JSON.stringify(cloudMetaDocs));
   localStorage.setItem(localActiveKey(uid), activeTab);
 
   try {
@@ -75,6 +85,7 @@ async function syncCloudWorkspace() {
       {
         email: currentUser.email || "",
         tabs,
+        docs: cloudMetaDocs,
         activeTab,
         updatedAt: Date.now(),
       },
@@ -100,7 +111,7 @@ function openDB() {
   });
 }
 
-function getUserDocs(uid) {
+function getLocalDocs(uid) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, "readonly");
     const req = tx.objectStore(STORE).getAll();
@@ -111,37 +122,43 @@ function getUserDocs(uid) {
   });
 }
 
-function addDoc(record) {
+function putLocalDoc(record) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, "readwrite");
-    const req = tx.objectStore(STORE).add(record);
+    const req = tx.objectStore(STORE).put(record);
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
 }
 
-function deleteDoc(id) {
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE, "readwrite");
-    const req = tx.objectStore(STORE).delete(id);
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
+function deleteLocalDocByDocId(uid, docId) {
+  return new Promise(async (resolve, reject) => {
+    try {
+      const all = await getLocalDocs(uid);
+      const tx = db.transaction(STORE, "readwrite");
+      const store = tx.objectStore(STORE);
+      for (const item of all) {
+        if (item.docId === docId) {
+          store.delete(item.id);
+        }
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    } catch (err) {
+      reject(err);
+    }
   });
 }
 
-function updateDocTab(doc, newTab) {
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE, "readwrite");
-    const req = tx.objectStore(STORE).put({ ...doc, tab: newTab });
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
-  });
-}
-
-async function clearUserDocs(uid) {
-  const docs = await getUserDocs(uid);
+async function clearLocalUserDocs(uid) {
+  const docs = await getLocalDocs(uid);
   for (const d of docs) {
-    await deleteDoc(d.id);
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, "readwrite");
+      const req = tx.objectStore(STORE).delete(d.id);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
   }
 }
 
@@ -187,11 +204,25 @@ function formatSize(bytes) {
   return `${(kb / 1024).toFixed(2)} MB`;
 }
 
-function openPreviewModal(doc) {
-  if (currentPreviewUrl) URL.revokeObjectURL(currentPreviewUrl);
-  currentPreviewUrl = URL.createObjectURL(doc.blob);
+async function findLocalBlob(uid, docId) {
+  const localList = await getLocalDocs(uid);
+  const found = localList.find((d) => d.docId === docId && d.blob);
+  return found ? found.blob : null;
+}
 
-  document.getElementById("previewTitle").textContent = doc.name;
+async function openPreviewModal(docMeta) {
+  const uid = ownerKey();
+  const blob = await findLocalBlob(uid, docMeta.docId);
+  if (!blob) {
+    document.getElementById("msg").textContent =
+      `"${docMeta.name}" is saved on another device's browser. Upload this PDF here to preview locally.`;
+    return;
+  }
+
+  if (currentPreviewUrl) URL.revokeObjectURL(currentPreviewUrl);
+  currentPreviewUrl = URL.createObjectURL(blob);
+
+  document.getElementById("previewTitle").textContent = docMeta.name;
   document.getElementById("previewFrame").src = currentPreviewUrl;
   document.getElementById("modalOpenTabBtn").onclick = () => {
     window.open(currentPreviewUrl, "_blank");
@@ -226,16 +257,24 @@ async function processFiles(fileList) {
 
     const hint = await readFirstPage(file);
     const tabName = getTabName(file.name, hint);
+    const docId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+    await putLocalDoc({
+      ownerUid: uid,
+      docId,
+      name: file.name,
+      blob: file,
+    });
 
     if (!tabs.includes(tabName)) tabs.push(tabName);
-    await addDoc({
+    cloudMetaDocs.push({
+      docId,
       ownerUid: uid,
       ownerEmail: (currentUser.email || "").toLowerCase(),
       name: file.name,
       tab: tabName,
       size: file.size,
       addedAt: new Date().toLocaleDateString(),
-      blob: file,
     });
     activeTab = tabName;
   }
@@ -280,7 +319,9 @@ async function syncView() {
 async function render() {
   const uid = ownerKey();
   if (!uid || !db) return;
-  const docs = await getUserDocs(uid);
+  const docs = cloudMetaDocs;
+  const localDocs = await getLocalDocs(uid);
+  const localDocIds = new Set(localDocs.filter((d) => d.blob).map((d) => d.docId));
 
   document.getElementById("statTotal").textContent = String(docs.length);
   document.getElementById("statCerts").textContent = String(
@@ -329,13 +370,14 @@ async function render() {
 
   listEl.innerHTML = "";
   filtered.forEach((doc) => {
+    const hasLocalFile = localDocIds.has(doc.docId);
     const item = document.createElement("div");
     item.className = "doc-item";
 
     const info = document.createElement("div");
     info.innerHTML = `
       <div class="doc-name">${doc.name}</div>
-      <div class="doc-meta">${formatSize(doc.size)} • Tab: ${doc.tab}${doc.addedAt ? ` • ${doc.addedAt}` : ""}</div>
+      <div class="doc-meta">${formatSize(doc.size)} • Tab: ${doc.tab}${doc.addedAt ? ` • ${doc.addedAt}` : ""} • ${hasLocalFile ? "Available locally" : "Other device"}</div>
     `;
 
     const actions = document.createElement("div");
@@ -351,8 +393,14 @@ async function render() {
     dlBtn.type = "button";
     dlBtn.className = "btn-sm";
     dlBtn.textContent = "Download";
-    dlBtn.onclick = () => {
-      const url = URL.createObjectURL(doc.blob);
+    dlBtn.onclick = async () => {
+      const blob = await findLocalBlob(uid, doc.docId);
+      if (!blob) {
+        document.getElementById("msg").textContent =
+          `"${doc.name}" is not stored in this browser's local storage.`;
+        return;
+      }
+      const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
       a.download = doc.name;
@@ -365,13 +413,15 @@ async function render() {
     delBtn.className = "btn-danger btn-sm";
     delBtn.textContent = "Delete";
     delBtn.onclick = async () => {
-      await deleteDoc(doc.id);
-      const remaining = (await getUserDocs(uid)).filter((d) => d.tab === doc.tab);
+      await deleteLocalDocByDocId(uid, doc.docId);
+      cloudMetaDocs = cloudMetaDocs.filter((d) => d.docId !== doc.docId);
+
+      const remaining = cloudMetaDocs.filter((d) => d.tab === doc.tab);
       if (!remaining.length) {
         tabs = tabs.filter((t) => t !== doc.tab);
         if (activeTab === doc.tab) activeTab = ALL_TAB;
-        await syncCloudWorkspace();
       }
+      await syncCloudWorkspace();
       render();
     };
 
@@ -445,13 +495,7 @@ document.getElementById("renameTabBtn").addEventListener("click", async () => {
   const clean = nextName.trim();
   if (!clean || clean === activeTab || clean === ALL_TAB) return;
 
-  const docs = await getUserDocs(uid);
-  for (const d of docs) {
-    if (d.tab === activeTab) {
-      await updateDocTab(d, clean);
-    }
-  }
-
+  cloudMetaDocs = cloudMetaDocs.map((d) => (d.tab === activeTab ? { ...d, tab: clean } : d));
   tabs = tabs.map((t) => (t === activeTab ? clean : t));
   activeTab = clean;
   await syncCloudWorkspace();
@@ -467,7 +511,8 @@ document.getElementById("searchInput").addEventListener("input", (e) => {
 document.getElementById("clearBtn").addEventListener("click", async () => {
   const uid = ownerKey();
   if (!uid) return;
-  await clearUserDocs(uid);
+  await clearLocalUserDocs(uid);
+  cloudMetaDocs = [];
   tabs = [];
   activeTab = ALL_TAB;
   await syncCloudWorkspace();
