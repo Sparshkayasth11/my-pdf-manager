@@ -6,6 +6,9 @@
   <title>Vaultly — PDF Workspace</title>
   <link rel="stylesheet" href="style.css" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 </head>
 <body>
   <section id="authView" class="auth-wrap">
@@ -15,14 +18,14 @@
         <span>Vaultly</span>
       </div>
       <h1 id="authTitle">Sign In</h1>
-      <p id="authSubtitle" class="auth-sub">Access your personal PDF tabs and certificates.</p>
+      <p id="authSubtitle" class="auth-sub">Access your personal PDF tabs and certificates across devices.</p>
 
       <form id="authForm" class="auth-form">
         <label class="field-label" for="authEmail">Email Address</label>
         <input id="authEmail" type="email" placeholder="you@example.com" required />
 
         <label class="field-label" for="authPassword">Password</label>
-        <input id="authPassword" type="password" placeholder="Enter password (min 4 chars)" minlength="4" required />
+        <input id="authPassword" type="password" placeholder="Enter password (min 6 chars)" minlength="6" required />
 
         <button id="authSubmitBtn" type="submit" class="btn-primary full-btn">Sign In</button>
       </form>
@@ -32,7 +35,7 @@
         <button id="toggleAuthModeBtn" type="button" class="link-btn">Create Account</button>
       </div>
       <div id="authMsg" class="msg"></div>
-      <p class="auth-note">Note: Accounts and PDFs are stored locally in this browser.</p>
+      <p class="auth-note">Account & tabs sync via Firebase; PDF files stay in this browser's storage.</p>
     </div>
   </section>
 
@@ -100,7 +103,7 @@
     </main>
 
     <footer class="footer">
-      <span>Vaultly PDF Workspace • Saved per account in your browser</span>
+      <span>Vaultly PDF Workspace • Cloud Auth & Tab Sync</span>
     </footer>
   </div>
 

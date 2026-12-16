@@ -1,50 +1,88 @@
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyAascckP72to0G_815cW9GzihjRCLUyBL0",
+  authDomain: "vaultly-pdf-workspace.firebaseapp.com",
+  projectId: "vaultly-pdf-workspace",
+  storageBucket: "vaultly-pdf-workspace.firebasestorage.app",
+  messagingSenderId: "147737573864",
+  appId: "1:147737573864:web:f902bba528de46f63de8c5d",
+  measurementId: "G-BDYL75ZJRM",
+};
+
+firebase.initializeApp(FIREBASE_CONFIG);
+const auth = firebase.auth();
+const cloudDb = firebase.firestore();
+
 if (window.pdfjsLib) {
   pdfjsLib.GlobalWorkerOptions.workerSrc =
     "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
 }
 
-const DB_NAME = "VaultlyMultiUserDB";
+const DB_NAME = "VaultlyCloudSyncDB";
 const STORE = "pdfs";
-const USERS_KEY = "vaultly_users_v1";
-const SESSION_KEY = "vaultly_session_email";
 const ALL_TAB = "All Files";
 
 let isSignupMode = false;
-let currentUser = localStorage.getItem(SESSION_KEY) || "";
+let currentUser = null;
 let tabs = [];
 let activeTab = ALL_TAB;
 let query = "";
 let db;
 let currentPreviewUrl = "";
 
-function getUsers() {
-  return JSON.parse(localStorage.getItem(USERS_KEY) || "{}");
+function ownerKey() {
+  return currentUser ? currentUser.uid : "";
 }
 
-function saveUsers(users) {
-  localStorage.setItem(USERS_KEY, JSON.stringify(users));
+function localTabsKey(uid) {
+  return `vaultly_cloud_tabs_${uid}`;
 }
 
-function tabsStorageKey(email) {
-  return `vaultly_tabs_${encodeURIComponent(email.toLowerCase())}`;
+function localActiveKey(uid) {
+  return `vaultly_cloud_active_${uid}`;
 }
 
-function activeTabStorageKey(email) {
-  return `vaultly_active_${encodeURIComponent(email.toLowerCase())}`;
-}
-
-function loadUserWorkspace(email) {
-  tabs = JSON.parse(localStorage.getItem(tabsStorageKey(email)) || "[]");
-  activeTab = localStorage.getItem(activeTabStorageKey(email)) || ALL_TAB;
+async function loadCloudWorkspace(uid) {
+  tabs = JSON.parse(localStorage.getItem(localTabsKey(uid)) || "[]");
+  activeTab = localStorage.getItem(localActiveKey(uid)) || ALL_TAB;
   query = "";
   const searchInput = document.getElementById("searchInput");
   if (searchInput) searchInput.value = "";
+
+  try {
+    const snap = await cloudDb.collection("userWorkspaces").doc(uid).get();
+    if (snap.exists) {
+      const data = snap.data() || {};
+      if (Array.isArray(data.tabs)) tabs = data.tabs;
+      if (typeof data.activeTab === "string") activeTab = data.activeTab;
+      localStorage.setItem(localTabsKey(uid), JSON.stringify(tabs));
+      localStorage.setItem(localActiveKey(uid), activeTab);
+    } else {
+      await syncCloudWorkspace();
+    }
+  } catch {
+    // Fallback to local cache if offline
+  }
 }
 
-function saveUserState() {
-  if (!currentUser) return;
-  localStorage.setItem(tabsStorageKey(currentUser), JSON.stringify(tabs));
-  localStorage.setItem(activeTabStorageKey(currentUser), activeTab);
+async function syncCloudWorkspace() {
+  const uid = ownerKey();
+  if (!uid) return;
+  localStorage.setItem(localTabsKey(uid), JSON.stringify(tabs));
+  localStorage.setItem(localActiveKey(uid), activeTab);
+
+  try {
+    await cloudDb.collection("userWorkspaces").doc(uid).set(
+      {
+        email: currentUser.email || "",
+        tabs,
+        activeTab,
+        updatedAt: Date.now(),
+      },
+      { merge: true }
+    );
+  } catch {
+    // Ignore transient network errors
+  }
 }
 
 function openDB() {
@@ -54,7 +92,7 @@ function openDB() {
       const d = e.target.result;
       if (!d.objectStoreNames.contains(STORE)) {
         const store = d.createObjectStore(STORE, { keyPath: "id", autoIncrement: true });
-        store.createIndex("ownerEmail", "ownerEmail", { unique: false });
+        store.createIndex("ownerUid", "ownerUid", { unique: false });
       }
     };
     req.onsuccess = (e) => resolve(e.target.result);
@@ -62,14 +100,12 @@ function openDB() {
   });
 }
 
-function getUserDocs(email) {
+function getUserDocs(uid) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, "readonly");
-    const store = tx.objectStore(STORE);
-    const req = store.getAll();
+    const req = tx.objectStore(STORE).getAll();
     req.onsuccess = () => {
-      const target = email.toLowerCase();
-      resolve((req.result || []).filter((d) => (d.ownerEmail || "").toLowerCase() === target));
+      resolve((req.result || []).filter((d) => d.ownerUid === uid));
     };
     req.onerror = () => reject(req.error);
   });
@@ -102,8 +138,8 @@ function updateDocTab(doc, newTab) {
   });
 }
 
-async function clearUserDocs(email) {
-  const docs = await getUserDocs(email);
+async function clearUserDocs(uid) {
+  const docs = await getUserDocs(uid);
   for (const d of docs) {
     await deleteDoc(d.id);
   }
@@ -173,7 +209,8 @@ function closePreviewModal() {
 }
 
 async function processFiles(fileList) {
-  if (!currentUser) return;
+  const uid = ownerKey();
+  if (!uid) return;
   const files = Array.from(fileList || []).filter(
     (f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name)
   );
@@ -192,7 +229,8 @@ async function processFiles(fileList) {
 
     if (!tabs.includes(tabName)) tabs.push(tabName);
     await addDoc({
-      ownerEmail: currentUser.toLowerCase(),
+      ownerUid: uid,
+      ownerEmail: (currentUser.email || "").toLowerCase(),
       name: file.name,
       tab: tabName,
       size: file.size,
@@ -202,7 +240,7 @@ async function processFiles(fileList) {
     activeTab = tabName;
   }
 
-  saveUserState();
+  await syncCloudWorkspace();
   btn.disabled = false;
   msg.textContent = `Uploaded ${files.length} PDF(s) into "${activeTab}".`;
   render();
@@ -211,8 +249,8 @@ async function processFiles(fileList) {
 function updateAuthUI() {
   document.getElementById("authTitle").textContent = isSignupMode ? "Create Account" : "Sign In";
   document.getElementById("authSubtitle").textContent = isSignupMode
-    ? "Create a personal account to keep your PDFs and tabs saved."
-    : "Sign in with your email and password to access your saved vault.";
+    ? "Create an account with email and password."
+    : "Sign in with your email and password.";
   document.getElementById("authSubmitBtn").textContent = isSignupMode ? "Create Account" : "Sign In";
   document.getElementById("authSwitchText").textContent = isSignupMode
     ? "Already have an account?"
@@ -221,7 +259,7 @@ function updateAuthUI() {
   document.getElementById("authMsg").textContent = "";
 }
 
-function syncView() {
+async function syncView() {
   const authView = document.getElementById("authView");
   const appView = document.getElementById("appView");
 
@@ -234,14 +272,15 @@ function syncView() {
 
   authView.style.display = "none";
   appView.style.display = "block";
-  document.getElementById("userBadge").textContent = currentUser;
-  loadUserWorkspace(currentUser);
+  document.getElementById("userBadge").textContent = currentUser.email || "Signed In";
+  await loadCloudWorkspace(currentUser.uid);
   render();
 }
 
 async function render() {
-  if (!currentUser || !db) return;
-  const docs = await getUserDocs(currentUser);
+  const uid = ownerKey();
+  if (!uid || !db) return;
+  const docs = await getUserDocs(uid);
 
   document.getElementById("statTotal").textContent = String(docs.length);
   document.getElementById("statCerts").textContent = String(
@@ -261,9 +300,9 @@ async function render() {
     btn.type = "button";
     btn.className = `tab-btn ${t === activeTab ? "active" : ""}`;
     btn.textContent = `${t} (${count})`;
-    btn.onclick = () => {
+    btn.onclick = async () => {
       activeTab = t;
-      saveUserState();
+      await syncCloudWorkspace();
       render();
     };
     tabsBar.appendChild(btn);
@@ -327,11 +366,11 @@ async function render() {
     delBtn.textContent = "Delete";
     delBtn.onclick = async () => {
       await deleteDoc(doc.id);
-      const remaining = (await getUserDocs(currentUser)).filter((d) => d.tab === doc.tab);
+      const remaining = (await getUserDocs(uid)).filter((d) => d.tab === doc.tab);
       if (!remaining.length) {
         tabs = tabs.filter((t) => t !== doc.tab);
         if (activeTab === doc.tab) activeTab = ALL_TAB;
-        saveUserState();
+        await syncCloudWorkspace();
       }
       render();
     };
@@ -347,46 +386,34 @@ document.getElementById("toggleAuthModeBtn").addEventListener("click", () => {
   updateAuthUI();
 });
 
-document.getElementById("authForm").addEventListener("submit", (e) => {
+document.getElementById("authForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const email = document.getElementById("authEmail").value.trim().toLowerCase();
+  const email = document.getElementById("authEmail").value.trim();
   const password = document.getElementById("authPassword").value;
   const authMsg = document.getElementById("authMsg");
-  const users = getUsers();
+  const submitBtn = document.getElementById("authSubmitBtn");
 
-  if (!email || password.length < 4) {
-    authMsg.textContent = "Enter a valid email and at least 4 characters password.";
-    return;
-  }
+  submitBtn.disabled = true;
+  authMsg.textContent = isSignupMode ? "Creating account..." : "Signing in...";
 
-  if (isSignupMode) {
-    if (users[email]) {
-      authMsg.textContent = "Account already exists. Please sign in.";
-      return;
+  try {
+    if (isSignupMode) {
+      await auth.createUserWithEmailAndPassword(email, password);
+    } else {
+      await auth.signInWithEmailAndPassword(email, password);
     }
-    users[email] = { password };
-    saveUsers(users);
-    currentUser = email;
-    localStorage.setItem(SESSION_KEY, currentUser);
     document.getElementById("authForm").reset();
-    syncView();
-  } else {
-    if (!users[email] || users[email].password !== password) {
-      authMsg.textContent = "Invalid email or password.";
-      return;
-    }
-    currentUser = email;
-    localStorage.setItem(SESSION_KEY, currentUser);
-    document.getElementById("authForm").reset();
-    syncView();
+    authMsg.textContent = "";
+  } catch (err) {
+    authMsg.textContent = err.message || "Authentication failed.";
+  } finally {
+    submitBtn.disabled = false;
   }
 });
 
-document.getElementById("logoutBtn").addEventListener("click", () => {
-  currentUser = "";
-  localStorage.removeItem(SESSION_KEY);
+document.getElementById("logoutBtn").addEventListener("click", async () => {
   closePreviewModal();
-  syncView();
+  await auth.signOut();
 });
 
 document.getElementById("uploadForm").addEventListener("submit", async (e) => {
@@ -411,13 +438,14 @@ dropZone.addEventListener("drop", async (e) => {
 });
 
 document.getElementById("renameTabBtn").addEventListener("click", async () => {
-  if (!tabs.includes(activeTab) || !currentUser) return;
+  const uid = ownerKey();
+  if (!tabs.includes(activeTab) || !uid) return;
   const nextName = prompt("Enter new tab name:", activeTab);
   if (!nextName) return;
   const clean = nextName.trim();
   if (!clean || clean === activeTab || clean === ALL_TAB) return;
 
-  const docs = await getUserDocs(currentUser);
+  const docs = await getUserDocs(uid);
   for (const d of docs) {
     if (d.tab === activeTab) {
       await updateDocTab(d, clean);
@@ -426,7 +454,7 @@ document.getElementById("renameTabBtn").addEventListener("click", async () => {
 
   tabs = tabs.map((t) => (t === activeTab ? clean : t));
   activeTab = clean;
-  saveUserState();
+  await syncCloudWorkspace();
   document.getElementById("msg").textContent = `Renamed tab to "${clean}".`;
   render();
 });
@@ -437,11 +465,12 @@ document.getElementById("searchInput").addEventListener("input", (e) => {
 });
 
 document.getElementById("clearBtn").addEventListener("click", async () => {
-  if (!currentUser) return;
-  await clearUserDocs(currentUser);
+  const uid = ownerKey();
+  if (!uid) return;
+  await clearUserDocs(uid);
   tabs = [];
   activeTab = ALL_TAB;
-  saveUserState();
+  await syncCloudWorkspace();
   document.getElementById("msg").textContent = "Your vault has been cleared.";
   render();
 });
@@ -453,5 +482,8 @@ document.getElementById("previewModal").addEventListener("click", (e) => {
 
 openDB().then((d) => {
   db = d;
-  syncView();
+  auth.onAuthStateChanged((user) => {
+    currentUser = user || null;
+    syncView();
+  });
 });
